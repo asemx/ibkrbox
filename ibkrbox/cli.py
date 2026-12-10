@@ -2,7 +2,7 @@ import logging
 
 import click
 import click_log
-from ib_insync import *
+from ib_async import *
 
 from .ibkrbox import *
 
