@@ -4,6 +4,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from click.testing import CliRunner
+
+from ibkrbox.cli import cli
 from ibkrbox.ibkrbox import box_trade, get_rate
 
 
@@ -51,6 +54,47 @@ class TestIbkrbox(unittest.TestCase):
 
         self.assertIsNone(trade)
         ib.placeOrder.assert_not_called()
+
+    def test_box_trade_invalid_inputs_raise_value_error(self):
+        ib = MagicMock()
+        with self.assertRaises(ValueError):
+            box_trade(ib, expiry="20991218", strike1=6000, strike2=5500, limit=490.0)
+        with self.assertRaises(ValueError):
+            box_trade(
+                ib,
+                expiry="20991218",
+                strike1=5500,
+                strike2=6000,
+                limit=-490.0,
+                short=False,
+                max=-490.0,
+            )
+
+    def test_get_rate_invalid_csv_raises_runtime_error(self):
+        expiry = (datetime.now() + timedelta(days=100)).strftime("%Y%m%d")
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "bad.csv"
+            src.write_text("Date,Unknown\n12/09/2026,1.0\n")
+            with (
+                patch("ibkrbox.ibkrbox.TREASURY_RATES_URL", src.as_uri()),
+                self.assertRaises(RuntimeError),
+            ):
+                get_rate(expiry, show=False, cache_dir=td)
+
+    def test_cli_reports_clean_click_errors(self):
+        runner = CliRunner()
+        res = runner.invoke(cli, [])
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("Error: pass limit price, or months to calc limit", res.output)
+
+        with patch(
+            "ibkrbox.cli.get_ib", side_effect=RuntimeError("IB connection failed")
+        ):
+            res = runner.invoke(
+                cli, ["-e", "20991218", "--s1", "5500", "--s2", "6000", "-l", "490"]
+            )
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("Error: IB connection failed", res.output)
 
 
 if __name__ == "__main__":
