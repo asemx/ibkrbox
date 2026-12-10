@@ -21,3 +21,8 @@ ibkrbox = 'ibkrbox.cli:cli'
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
+
+[dependency-groups]
+dev = [
+    "ruff (>=0.17.6,<0.18.0)"
+]
