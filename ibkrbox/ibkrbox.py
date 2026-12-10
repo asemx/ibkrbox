@@ -57,19 +57,24 @@ def box_trade(
     timeout=10,
     max=None,
 ):
-    assert strike1 < strike2, "incorrect strikes"
+    if strike1 >= strike2:
+        raise ValueError("incorrect strikes")
     sym = "ES" if is_future else "SPX"
     exchange = "CME" if is_future else "SMART"
     mul = 50 if is_future else 100
 
     if not short:
         boxorder = ["BUY", "SELL", "SELL", "BUY"]
-        assert limit > 0.0
-        assert max >= limit
+        if limit <= 0.0:
+            raise ValueError("limit must be positive for long box trade")
+        if max is None or max < limit:
+            raise ValueError("max must be >= limit")
     else:
         boxorder = ["SELL", "BUY", "BUY", "SELL"]
-        assert limit < 0.0
-        assert max >= limit
+        if limit >= 0.0:
+            raise ValueError("limit must be negative for short box trade")
+        if max is None or max < limit:
+            raise ValueError("max must be >= limit")
 
     boxspread = [
         FuturesOption(sym, expiry, S, T, exchange=exchange, tradingClass="EW")
@@ -168,9 +173,10 @@ def get_rate(expiry, show=True, cache_dir=None):
     if rates_ is None or rates_.empty:
         ym = datetime.now().strftime("%Y%m")
         rates_ = pd.read_csv(TREASURY_RATES_URL.format(ym=ym))
-        assert not rates_.empty and any(c in rates_.columns for _, c in tenors), (
-            "problem with treasury rates site, pass rate or limit price manually"
-        )
+        if rates_.empty or not any(c in rates_.columns for _, c in tenors):
+            raise RuntimeError(
+                "problem with treasury rates site, pass rate or limit price manually"
+            )
         rates_.to_csv(tmpf, index=False)
     col = next(
         (
@@ -180,9 +186,10 @@ def get_rate(expiry, show=True, cache_dir=None):
         ),
         None,
     )
-    assert col is not None, (
-        "problem with treasury rates site, pass rate or limit price manually"
-    )
+    if col is None:
+        raise RuntimeError(
+            "problem with treasury rates site, pass rate or limit price manually"
+        )
     rate = float(rates_.iloc[0][col])
     if show:
         print(f"selected treasury rate: {rate}\n{rates_}")
@@ -207,7 +214,7 @@ def get_expiry_es(ib, months):
         for j in exps:
             if (datetime.strptime(j, "%Y%m%d") - datetime.now()).days >= months * 30:
                 return j
-    assert False, "expiry not found"
+    raise RuntimeError("expiry not found")
 
 
 def get_expiry(ib, months):
@@ -229,9 +236,11 @@ def get_strikes(ib, amount, is_futures):
     spx = ib.qualifyContracts(Index("SPX", "CBOE"))[0]
     price = get_last(ib, spx)
     print(f"SPX last close: {price}")
-    assert not math.isnan(price) and price > 100, "invalid SPX market price"
+    if math.isnan(price) or price <= 100:
+        raise RuntimeError("invalid SPX market price")
     spread = int(amount / (50.0 if is_futures else 100.0))
-    assert spread % 10 == 0, "use amount in 1000s"
+    if spread % 10 != 0:
+        raise ValueError("use amount in 1000s")
     strike = int(price / 100) * 100
     if spread <= 200:
         return strike, strike + spread
