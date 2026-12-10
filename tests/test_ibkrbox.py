@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 from click.testing import CliRunner
 
 from ibkrbox.cli import cli
-from ibkrbox.ibkrbox import box_trade, get_rate
+from ibkrbox.ibkrbox import box_trade, get_ib, get_rate
 
 
 def _qualify_contracts(*contracts):
@@ -95,6 +95,40 @@ class TestIbkrbox(unittest.TestCase):
             )
         self.assertNotEqual(res.exit_code, 0)
         self.assertIn("Error: IB connection failed", res.output)
+
+        with patch(
+            "ibkrbox.cli.get_ib",
+            side_effect=OSError("Multiple exceptions: [Errno 61] Connect call failed"),
+        ):
+            res = runner.invoke(
+                cli, ["-e", "20991218", "--s1", "5500", "--s2", "6000", "-l", "490"]
+            )
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("Error: Multiple exceptions", res.output)
+
+    def test_get_ib_wraps_connection_failures(self):
+        mock_ib = MagicMock()
+        mock_ib.connect.side_effect = OSError("Connect call failed")
+        with (
+            patch("ibkrbox.ibkrbox.IB", return_value=mock_ib),
+            self.assertRaisesRegex(RuntimeError, "localhost:7496"),
+        ):
+            get_ib("localhost", 7496)
+
+        mock_ib.connect.side_effect = TimeoutError("Timed out")
+        with (
+            patch("ibkrbox.ibkrbox.IB", return_value=mock_ib),
+            self.assertRaisesRegex(RuntimeError, "localhost:7496"),
+        ):
+            get_ib("localhost", 7496)
+
+        mock_ib.connect.side_effect = None
+        mock_ib.isConnected.return_value = False
+        with (
+            patch("ibkrbox.ibkrbox.IB", return_value=mock_ib),
+            self.assertRaisesRegex(RuntimeError, "localhost:7496"),
+        ):
+            get_ib("localhost", 7496)
 
 
 if __name__ == "__main__":

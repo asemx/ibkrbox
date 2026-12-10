@@ -19,7 +19,7 @@ class _ErrorHandlingCommand(click.Command):
     def invoke(self, ctx):
         try:
             return super().invoke(ctx)
-        except (ValueError, RuntimeError) as e:
+        except (ValueError, RuntimeError, OSError) as e:
             raise click.ClickException(str(e)) from e
 
 

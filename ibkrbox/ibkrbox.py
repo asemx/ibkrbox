@@ -16,8 +16,16 @@ TREASURY_RATES_URL = (
 
 
 def get_ib(ip, port, acc=""):
+    """Connect to IBKR TWS/Gateway and return the connected IB client."""
     ib = IB()
-    ib.connect(ip, port, clientId=19, timeout=20, account=acc)
+    try:
+        ib.connect(ip, port, clientId=19, timeout=20, account=acc)
+    except (OSError, TimeoutError) as e:
+        raise RuntimeError(
+            f"Could not connect to IBKR TWS/Gateway at {ip}:{port}"
+        ) from e
+    if not ib.isConnected():
+        raise RuntimeError(f"Could not connect to IBKR TWS/Gateway at {ip}:{port}")
     return ib
 
 
