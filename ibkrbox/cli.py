@@ -2,16 +2,17 @@ import logging
 
 import click
 import click_log
+from ib_async import *
 
-from ib_insync import *
 from .ibkrbox import *
 
 logger = logging.getLogger(__name__)
 click_log.basic_config(logger)
 
-CONTEXT_SETTINGS = dict(
-    help_option_names=["-h", "--help"], auto_envvar_prefix="IBKRBOX"
-)
+CONTEXT_SETTINGS = {
+    "help_option_names": ["-h", "--help"],
+    "auto_envvar_prefix": "IBKRBOX",
+}
 
 
 @click.command(context_settings=CONTEXT_SETTINGS)
@@ -34,24 +35,42 @@ CONTEXT_SETTINGS = dict(
 @click.option("-e", "--expiry", help="contract expiry to use", type=str)
 @click.option("--acc", default="", help="account id to use", type=str)
 @click.option("-l", "--limit", help="limit price", type=float)
-@click.option("-t", "--timeout", default=20, help="seconds to wait for order fill", type=int)
-@click.option("-l", "--limit", help="limit price", type=float)
-@click.option("--offset", help="will try until price limit+-offset", default=None, type=float)
+@click.option(
+    "-t", "--timeout", default=20, help="seconds to wait for order fill", type=int
+)
+@click.option(
+    "--offset", help="will try until price limit+-offset", default=None, type=float
+)
 @click.option("-q", "--quantity", default=1, help="num contracts", type=int)
 @click.option("--short", help="sell the box to loan", is_flag=True)
 @click.option("--es", help="use ES options", is_flag=True)
 @click.option("--execute", help="send order for execution", is_flag=True)
 def cli(
-    ip, port, s1, s2, rate, amount, months, expiry, limit, quantity, short, es, execute, acc,timeout,offset
+    ip,
+    port,
+    s1,
+    s2,
+    rate,
+    amount,
+    months,
+    expiry,
+    limit,
+    quantity,
+    short,
+    es,
+    execute,
+    acc,
+    timeout,
+    offset,
 ):
     """Construct a Box Spread using SPX or ES options.
     Use "execute" option to send order for execution.
     """
     assert months != None or limit != None, "pass limit price, or months to calc limit"
     assert months != None or expiry != None, "pass expiry, or months to calc expiry"
-    assert amount != None or (
-        s1 != None and s2 != None
-    ), "pass strikes or amount per contract"
+    assert amount != None or (s1 != None and s2 != None), (
+        "pass strikes or amount per contract"
+    )
     ib = get_ib(ip, port, acc)
     assert ib.isConnected(), "IB connection error, please retry"
     if not expiry:
@@ -70,13 +89,17 @@ def cli(
     if not offset:
         max = limit
     else:
-        assert offset/limit < .05, "offset should be with in spread, or less than 5%"
+        assert offset / limit < 0.05, "offset should be with in spread, or less than 5%"
         max = limit + offset
     mintick = 0.05
     limit, max = mintick * round(limit / mintick), mintick * round(max / mintick)
-    print(f"\nUsing expiry, s1, s2, price limit/max, quantity, short, es: {expiry}, {s1}, {s2}, {limit:.2f}/{max:.2f}, {quantity}, {short}, {es}"
-        )
-    if rate: print(f'using interest rate: {rate:.2f}')
-    trade = box_trade(ib, expiry, s1, s2, limit, quantity, short, es, not execute, acc, timeout, max)
+    print(
+        f"\nUsing expiry, s1, s2, price limit/max, quantity, short, es: {expiry}, {s1}, {s2}, {limit:.2f}/{max:.2f}, {quantity}, {short}, {es}"
+    )
+    if rate:
+        print(f"using interest rate: {rate:.2f}")
+    trade = box_trade(
+        ib, expiry, s1, s2, limit, quantity, short, es, not execute, acc, timeout, max
+    )
     if trade != None:
         ib.sleep(5)
