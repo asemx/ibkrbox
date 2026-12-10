@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import math
-import platform
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +7,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from ib_async import *
+
+TREASURY_RATES_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+    "daily-treasury-rates.csv/all/{ym}"
+    "?type=daily_treasury_yield_curve&field_tdr_date_value_month={ym}&page&_format=csv"
+)
 
 
 def get_ib(ip, port, acc=""):
@@ -112,7 +117,7 @@ def box_trade(
         if quantity == 0:
             break
         print(
-            f"placing limit order for {quantity} at {current_limit:.2f}. Waiting for {timeout}s..."
+            f"placing limit order for {quantity} at {current_limit:.2f}. Waitingfor {timeout}s..."
         )
         trade = ib.placeOrder(
             bag, LimitOrder("BUY", quantity, current_limit, account=acc)
@@ -137,51 +142,48 @@ def box_trade(
     return trade
 
 
-def get_rate(expiry, show=True):
+def get_rate(expiry, show=True, cache_dir=None):
     days = (datetime.strptime(expiry, "%Y%m%d") - datetime.now()).days
-    # pull rates from treasury
-    assert days < 7 * 365
-    dt = datetime.now().strftime("%Y%m%d")
-    tmpf = (
-        Path("/tmp" if platform.system() == "Darwin" else tempfile.gettempdir())
-        / f"{dt}.rates"
-    )
-    try:
-        rates_ = pd.read_pickle(tmpf)
-        rates = list(rates_.iloc[0])[1:11]
-    except FileNotFoundError:
-        rates = None
-    except (pd.errors.EmptyDataError, pd.errors.ParserError, EOFError) as e:
-        print(f"Error reading rate pickle: {e}")
-        rates = None
-    if not rates:
-        url_ = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/all/{datetime.now().strftime('%Y%m')}?type=daily_treasury_yield_curve&field_tdr_date_value_month={datetime.now().strftime('%Y%m')}&page&_format=csv"
-        # print(url_)
-        rates_ = pd.read_csv(url_)
-        assert list(rates_.columns)[1:11] == [
-            "1 Mo",
-            "2 Mo",
-            "3 Mo",
-            "4 Mo",
-            "6 Mo",
-            "1 Yr",
-            "2 Yr",
-            "3 Yr",
-            "5 Yr",
-            "7 Yr",
-        ], "problem with treasury rates site, pass rate or limit price manually"
-        rates = list(rates_.iloc[0])[1:11]
-        rates_.to_pickle(tmpf)
-    assert rates != None, "problem with rate calculation, pass rate or limit manually"
-    rate = rates[
-        next(
-            n
-            for n, i in enumerate(
-                [30, 60, 90, 120, 180, 365 * 1, 365 * 2, 365 * 3, 365 * 5, 365 * 7]
-            )
-            if i > days
-        )
+    # Treasury added the "1.5 Month" (6-week CMT) column in Feb 2025:
+    # https://home.treasury.gov/developer-notice-xml-changes
+    tenors = [
+        (30, "1 Mo"),
+        (45, "1.5 Month"),
+        (60, "2 Mo"),
+        (90, "3 Mo"),
+        (120, "4 Mo"),
+        (180, "6 Mo"),
+        (365 * 1, "1 Yr"),
+        (365 * 2, "2 Yr"),
+        (365 * 3, "3 Yr"),
+        (365 * 5, "5 Yr"),
+        (365 * 7, "7 Yr"),
     ]
+    dt = datetime.now().strftime("%Y%m%d")
+    tmpf = Path(cache_dir or tempfile.gettempdir()) / f"{dt}.rates.csv"
+    try:
+        rates_ = pd.read_csv(tmpf)
+    except (FileNotFoundError, pd.errors.EmptyDataError):
+        rates_ = None
+    if rates_ is None or rates_.empty:
+        ym = datetime.now().strftime("%Y%m")
+        rates_ = pd.read_csv(TREASURY_RATES_URL.format(ym=ym))
+        assert not rates_.empty and any(c in rates_.columns for _, c in tenors), (
+            "problem with treasury rates site, pass rate or limit price manually"
+        )
+        rates_.to_csv(tmpf, index=False)
+    col = next(
+        (
+            c
+            for d, c in tenors
+            if d > days and c in rates_.columns and not pd.isna(rates_.iloc[0][c])
+        ),
+        None,
+    )
+    assert col is not None, (
+        "problem with treasury rates site, pass rate or limit price manually"
+    )
+    rate = float(rates_.iloc[0][col])
     if show:
         print(f"selected treasury rate: {rate}\n{rates_}")
     return rate
@@ -227,7 +229,7 @@ def get_strikes(ib, amount, is_futures):
     spx = ib.qualifyContracts(Index("SPX", "CBOE"))[0]
     price = get_last(ib, spx)
     print(f"SPX last close: {price}")
-    assert not util.isNan(price) and price > 100, "invalid SPX market price"
+    assert not math.isnan(price) and price > 100, "invalid SPX market price"
     spread = int(amount / (50.0 if is_futures else 100.0))
     assert spread % 10 == 0, "use amount in 1000s"
     strike = int(price / 100) * 100

@@ -1,9 +1,14 @@
 name: Tests
+
 on:
   push:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -29,4 +34,37 @@ jobs:
         run: poetry run ruff check
 
       - name: Run tests
-        run: poetry run pytest
+        run: poetry run python -m unittest discover -s tests -v
+
+  live-treasury:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install poetry
+        run: pipx install poetry
+
+      - name: Install dependencies
+        run: poetry install
+
+      - name: Run live Treasury integration test
+        env:
+          RUN_NETWORK_TESTS: "1"
+        run: |
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt of 3..."
+            if poetry run python -m unittest tests.test_treasury_integration.TestTreasuryIntegration.test_dry_run_live_rates -v; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 5))
+            fi
+          done
+          exit 1
