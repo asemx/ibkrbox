@@ -1,21 +1,21 @@
-from datetime import datetime
-import sys
-import argparse
-import pickle
-import pandas as pd
-from ib_insync import *
-import platform
-import numpy as np
+#!/usr/bin/env python3
 import math
 import tempfile
+from datetime import datetime
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from ib_insync import *
+
 
 def get_ib(ip, port, acc=""):
     ib = IB()
     ib.connect(ip, port, clientId=19, timeout=20, account=acc)
     return ib
 
-def get_last(ib, con, dur="3600 S", bar="1 min", rth = False):
+
+def get_last(ib, con, dur="3600 S", bar="1 min", rth=False):
     ib.reqMarketDataType(3)
     try:
         bars = ib.reqHistoricalData(
@@ -26,7 +26,8 @@ def get_last(ib, con, dur="3600 S", bar="1 min", rth = False):
             whatToShow="TRADES",
             useRTH=rth,
         )
-    except:
+    except (RuntimeError, ValueError) as e:
+        print(f"Error fetching historical data: {e}")
         bars = []
     if len(bars) == 0:
         last = math.nan
@@ -34,6 +35,7 @@ def get_last(ib, con, dur="3600 S", bar="1 min", rth = False):
             last = get_last(ib, con, dur="4 D", bar="1 day")
         return last
     return bars[-1].close
+
 
 def box_trade(
     ib,
@@ -45,9 +47,9 @@ def box_trade(
     short=False,
     is_future=False,
     show=True,
-    acc = "",
-    timeout = 10,
-    max=None
+    acc="",
+    timeout=10,
+    max=None,
 ):
     assert strike1 < strike2, "incorrect strikes"
     sym = "ES" if is_future else "SPX"
@@ -86,30 +88,38 @@ def box_trade(
     print(f"\nBox Legs:\n{_df}")
     if not short:
         print(
-            f"Lend {quantity*int(limit*mul)} today, receive {quantity*(strike2-strike1)*mul} on {expiry}"
+            f"Lend {quantity * int(limit * mul)} today, receive {quantity * (strike2 - strike1) * mul} on {expiry}"
         )
     else:
         print(
-            f"Borrow {abs(quantity*int(limit*mul))} today, repay {quantity*(strike2-strike1)*mul} on {expiry}"
+            f"Borrow {abs(quantity * int(limit * mul))} today, repay {quantity * (strike2 - strike1) * mul} on {expiry}"
         )
     if show:
         return None
 
     trade = None
-    mintick = .05
-    for limit in np.arange(limit, max+mintick, mintick):
-        if quantity == 0: break
-        print(f'placing limit order for {quantity} at {limit:.2f}. Waiting for {timeout}s...')
-        trade = ib.placeOrder(bag, LimitOrder("BUY", quantity, limit, account=acc))
+    mintick = 0.05
+    for current_limit in np.arange(limit, max + mintick, mintick):
+        if quantity == 0:
+            break
+        print(
+            f"placing limit order for {quantity} at {current_limit:.2f}. Waiting for {timeout}s..."
+        )
+        trade = ib.placeOrder(
+            bag, LimitOrder("BUY", quantity, current_limit, account=acc)
+        )
         try:
             ib.sleep(timeout)
-        except:
+        except (RuntimeError, KeyboardInterrupt) as e:
+            print(f"Sleep interrupted: {e}")
             ib.cancelOrder(trade.order)
             return None
         if trade.filled() != 0:
-            print(f'order filled for {trade.filled()} at {trade.orderStatus.avgFillPrice:.2f}')
+            print(
+                f"order filled for {trade.filled()} at {trade.orderStatus.avgFillPrice:.2f}"
+            )
         if trade.filled() != quantity:
-            print(f'cancelling unfilled order, remaining quantity {quantity}')
+            print(f"cancelling unfilled order, remaining quantity {quantity}")
             ib.cancelOrder(trade.order)
             ib.sleep(3)
         else:
@@ -130,10 +140,13 @@ def get_rate(expiry, show=True):
     try:
         rates_ = pd.read_pickle(tmpf)
         rates = list(rates_.iloc[0])[1:11]
-    except:
+    except FileNotFoundError:
+        rates = None
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, EOFError) as e:
+        print(f"Error reading rate pickle: {e}")
         rates = None
     if not rates:
-        url_ = f'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/all/{datetime.now().strftime("%Y%m")}?type=daily_treasury_yield_curve&field_tdr_date_value_month={datetime.now().strftime("%Y%m")}&page&_format=csv'
+        url_ = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/all/{datetime.now().strftime('%Y%m')}?type=daily_treasury_yield_curve&field_tdr_date_value_month={datetime.now().strftime('%Y%m')}&page&_format=csv"
         # print(url_)
         rates_ = pd.read_csv(url_)
         assert list(rates_.columns)[1:11] == [
@@ -152,13 +165,13 @@ def get_rate(expiry, show=True):
         rates_.to_pickle(tmpf)
     assert rates != None, "problem with rate calculation, pass rate or limit manually"
     rate = rates[
-        [
+        next(
             n
             for n, i in enumerate(
                 [30, 60, 90, 120, 180, 365 * 1, 365 * 2, 365 * 3, 365 * 5, 365 * 7]
             )
             if i > days
-        ][0]
+        )
     ]
     if show:
         print(f"selected treasury rate: {rate}\n{rates_}")
@@ -176,8 +189,8 @@ def get_expiry_es(ib, months):
         spx = Future("ES", i, "CME")
         spx = ib.qualifyContracts(spx)[0]
         chains = ib.reqSecDefOptParams(spx.symbol, "CME", spx.secType, spx.conId)
-        chain = next(c for c in chains if c.exchange == "CME")
-        exps = [x.expirations for x in chains if x.tradingClass == "EW"][0]
+        next(c for c in chains if c.exchange == "CME")
+        exps = next(x.expirations for x in chains if x.tradingClass == "EW")
         if months < 1:
             return exps[0]
         for j in exps:
